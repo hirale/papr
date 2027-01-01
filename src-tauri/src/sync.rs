@@ -1004,6 +1004,11 @@ async fn sync_now_inner(
     if schedule_more_subscription_sync {
         trigger_soon(app.clone());
     }
+    {
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().await;
+        db::record_sync(&conn)?;
+    }
     let stats = SyncStats {
         reconciled_articles: reconciled,
         imported_articles,

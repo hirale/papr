@@ -644,13 +644,18 @@ pub fn count_unread(conn: &Connection) -> AppResult<i64> {
     )
 }
 
-/// Timestamp of the most recent successful feed fetch, if any.
-pub fn latest_fetch(conn: &Connection) -> AppResult<Option<String>> {
-    Ok(
-        conn.query_row("SELECT MAX(last_fetched_at) FROM feeds", [], |r| {
-            r.get::<_, Option<String>>(0)
-        })?,
-    )
+/// When the last complete sync ended (UTC, `YYYY-MM-DD HH:MM:SS`), if any.
+pub fn last_sync(conn: &Connection) -> AppResult<Option<String>> {
+    get_setting(conn, "last_sync_at")
+}
+
+pub fn record_sync(conn: &Connection) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES ('last_sync_at', datetime('now'))
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [],
+    )?;
+    Ok(())
 }
 
 // ─────────────────────────── sync ───────────────────────────

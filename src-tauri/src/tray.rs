@@ -8,7 +8,7 @@ use crate::db;
 use crate::notify;
 use crate::state::AppState;
 use crate::window;
-use chrono::{NaiveDateTime, Utc};
+use chrono::{Local, NaiveDateTime};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -17,53 +17,22 @@ use tauri::{AppHandle, Emitter, Manager, Wry};
 const TRAY_ID: &str = "papr-tray";
 const ICON: &[u8] = include_bytes!("../icons/tray.png");
 
-/// Format an elapsed-time string for a stored `datetime('now')` timestamp.
-fn ago(lang: &str, iso: &str) -> String {
-    let Ok(naive) = NaiveDateTime::parse_from_str(iso, "%Y-%m-%d %H:%M:%S") else {
-        return iso.to_string();
-    };
-    let secs = (Utc::now() - naive.and_utc()).num_seconds().max(0);
-    let (mins, hours, days) = (secs / 60, secs / 3600, secs / 86400);
-    match lang {
-        "zh" => {
-            if mins < 1 {
-                "刚刚".into()
-            } else if mins < 60 {
-                format!("{mins} 分钟前")
-            } else if hours < 24 {
-                format!("{hours} 小时前")
-            } else {
-                format!("{days} 天前")
-            }
-        }
-        "ja" => {
-            if mins < 1 {
-                "たった今".into()
-            } else if mins < 60 {
-                format!("{mins} 分前")
-            } else if hours < 24 {
-                format!("{hours} 時間前")
-            } else {
-                format!("{days} 日前")
-            }
-        }
-        _ => {
-            if mins < 1 {
-                "just now".into()
-            } else if mins < 60 {
-                format!("{mins}m ago")
-            } else if hours < 24 {
-                format!("{hours}h ago")
-            } else {
-                format!("{days}d ago")
-            }
-        }
+/// A stored UTC timestamp as local time. Not "5 minutes ago": the menu is only
+/// rebuilt after a sync or a read, so an elapsed time would freeze.
+fn local_time(stored: &str) -> String {
+    match NaiveDateTime::parse_from_str(stored, "%Y-%m-%d %H:%M:%S") {
+        Ok(utc) => utc
+            .and_utc()
+            .with_timezone(&Local)
+            .format("%m-%d %H:%M")
+            .to_string(),
+        Err(_) => stored.to_string(),
     }
 }
 
 struct Labels {
     unread: String,
-    refreshed: String,
+    synced: String,
     open: &'static str,
     refresh: &'static str,
     mark_all: &'static str,
@@ -95,13 +64,13 @@ fn labels(lang: &str, unread: i64, last: Option<&str>) -> Labels {
             }
         }
     };
-    let refreshed_line = match (lang, last) {
-        ("zh", Some(t)) => format!("上次刷新：{}", ago("zh", t)),
-        ("zh", None) => "尚未刷新".into(),
-        ("ja", Some(t)) => format!("最終更新：{}", ago("ja", t)),
-        ("ja", None) => "未更新".into(),
-        (_, Some(t)) => format!("Updated {}", ago("en", t)),
-        (_, None) => "Never refreshed".into(),
+    let synced_line = match (lang, last.map(local_time)) {
+        ("zh", Some(t)) => format!("上次同步：{t}"),
+        ("zh", None) => "尚未同步".into(),
+        ("ja", Some(t)) => format!("最終同期：{t}"),
+        ("ja", None) => "未同期".into(),
+        (_, Some(t)) => format!("Last sync {t}"),
+        (_, None) => "Never synced".into(),
     };
     let (open, refresh, mark_all, settings, quit) = match lang {
         "zh" => (
@@ -128,7 +97,7 @@ fn labels(lang: &str, unread: i64, last: Option<&str>) -> Labels {
     };
     Labels {
         unread: unread_line,
-        refreshed: refreshed_line,
+        synced: synced_line,
         open,
         refresh,
         mark_all,
@@ -146,8 +115,7 @@ fn build_menu(
     let l = labels(lang, unread, last);
     // The two status lines are disabled — they are read-only labels.
     let status = MenuItem::with_id(app, "tray_unread", &l.unread, false, None::<&str>)?;
-    let refreshed =
-        MenuItem::with_id(app, "tray_refreshed", &l.refreshed, false, None::<&str>)?;
+    let synced = MenuItem::with_id(app, "tray_synced", &l.synced, false, None::<&str>)?;
     let open = MenuItem::with_id(app, "tray_open", l.open, true, None::<&str>)?;
     let refresh = MenuItem::with_id(app, "tray_refresh", l.refresh, true, None::<&str>)?;
     let mark = MenuItem::with_id(app, "tray_markall", l.mark_all, true, None::<&str>)?;
@@ -160,7 +128,7 @@ fn build_menu(
     Menu::with_items(
         app,
         &[
-            &status, &refreshed, &s1, &open, &s2, &refresh, &mark, &s3, &settings, &s4,
+            &status, &synced, &s1, &open, &s2, &refresh, &mark, &s3, &settings, &s4,
             &quit,
         ],
     )
@@ -263,7 +231,7 @@ pub async fn refresh(app: &AppHandle) {
                 .flatten()
                 .unwrap_or_default(),
             db::count_unread(&conn).unwrap_or(0),
-            db::latest_fetch(&conn).ok().flatten(),
+            db::last_sync(&conn).ok().flatten(),
         )
     };
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
