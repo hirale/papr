@@ -1,8 +1,9 @@
 //! Menu-bar tray: a localised, live-updating status menu.
 //!
-//! The icon is a monochrome template glyph (adapts to the light/dark menu
-//! bar); the menu shows the unread count and last-refresh time and offers
-//! quick actions. It is rebuilt after every refresh and on language change.
+//! On macOS the icon is a monochrome template glyph (adapts to the light/dark
+//! menu bar), elsewhere the app icon. The menu shows the unread count and the
+//! last sync and offers quick actions. It is rebuilt after every sync and on
+//! language change.
 
 use crate::db;
 use crate::notify;
@@ -15,7 +16,12 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
 const TRAY_ID: &str = "papr-tray";
+#[cfg(target_os = "macos")]
 const ICON: &[u8] = include_bytes!("../icons/tray.png");
+/// Only macOS recolours the black template glyph; on a dark Windows taskbar it
+/// is invisible.
+#[cfg(not(target_os = "macos"))]
+const ICON: &[u8] = include_bytes!("../icons/32x32.png");
 
 /// A stored UTC timestamp as local time. Not "5 minutes ago": the menu is only
 /// rebuilt after a sync or a read, so an elapsed time would freeze.
