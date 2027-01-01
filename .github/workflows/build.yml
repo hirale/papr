@@ -3,6 +3,7 @@ name: Build
 on:
   push:
     branches: [master]
+    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
 concurrency:
@@ -56,7 +57,15 @@ jobs:
         with:
           workspaces: src-tauri
       - run: pnpm install --frozen-lockfile
-      - run: pnpm tauri build --ci --bundles nsis
+      # 0.6.0 in tauri.conf.json becomes 0.6.<run number>.
+      - name: Number the version
+        shell: bash
+        run: |
+          base=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          version="${base%.*}.$GITHUB_RUN_NUMBER"
+          echo "{\"version\":\"$version\"}" > version.json
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: pnpm tauri build --ci --bundles nsis --config version.json
       # The fixed file name gives every build the same address:
       # releases/latest/download/Papr-setup.exe
       - name: Publish the installer
@@ -64,10 +73,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp src-tauri/target/release/bundle/nsis/*-setup.exe Papr-setup.exe
+          cp src-tauri/target/release/bundle/nsis/Papr_"$VERSION"_*-setup.exe Papr-setup.exe
           sha256sum Papr-setup.exe | tee Papr-setup.exe.sha256
-          gh release create "build-${{ github.run_number }}" \
+          gh release create "v$VERSION" \
             Papr-setup.exe Papr-setup.exe.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "Build ${{ github.run_number }}" \
+            --title "Papr $VERSION" \
             --notes "$(git log -1 --format='%h %s')"

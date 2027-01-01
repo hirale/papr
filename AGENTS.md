@@ -86,7 +86,7 @@ PAPR_FULL_RELEASE=1 scripts/build-windows.sh
 Expected artifact:
 
 ```text
-artifacts/windows/Papr_0.5.0_x64-setup.exe
+artifacts/windows/Papr_0.6.0_x64-setup.exe
 ```
 
 The normal build script runs Docker with `--network none`; if dependencies are
@@ -99,3 +99,8 @@ new files.
   into `master`.
 - A push to `master` runs `.github/workflows/build.yml`: tests on Linux, then a
   Windows installer published as the latest GitHub release of the fork.
+  Pushes that only touch `*.md` or `docs/` do not build.
+- CI sets the last part of the version to the build number: `0.6.0` in the
+  files is released as `v0.6.<run number>`. For a larger change, raise the minor
+  version in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and
+  `src-tauri/tauri.conf.json`.
