@@ -52,6 +52,9 @@ export default function ArticleList({
     y: number;
     article: ArticleSummary;
   } | null>(null);
+  // Kept here, not in the thumbnail: the row's columns depend on it too, and
+  // rows are recycled and unmounted while scrolling.
+  const [brokenThumbs, setBrokenThumbs] = useState<ReadonlySet<string>>(new Set());
 
   const browse = useInfiniteQuery({
     queryKey: ["articles", query, unreadOnly, sortOldest],
@@ -300,7 +303,10 @@ export default function ArticleList({
             {vItems.map((vi) => {
               const a = items[vi.index];
               const feed = feedById[a.feedId];
-              const hasThumb = showCardThumbs && !!a.imageUrl;
+              const thumb =
+                showCardThumbs && a.imageUrl && !brokenThumbs.has(a.imageUrl)
+                  ? a.imageUrl
+                  : null;
               return (
                 // Key by the virtual slot, not the article id. The window of
                 // rendered rows is a fixed band that slides as you scroll, so
@@ -327,7 +333,7 @@ export default function ArticleList({
                   <div
                     className={`art ${viewMode === "card" ? "card" : ""} ${
                       selectedId === a.id ? "active" : ""
-                    } ${a.isRead ? "read" : ""} ${hasThumb ? "has-thumb" : "no-thumb"}`}
+                    } ${a.isRead ? "read" : ""} ${thumb ? "has-thumb" : "no-thumb"}`}
                     role="option"
                     id={`option-article-${a.id}`}
                     aria-selected={selectedId === a.id}
@@ -337,8 +343,13 @@ export default function ArticleList({
                       setMenu({ x: e.clientX, y: e.clientY, article: a });
                     }}
                   >
-                    {hasThumb && (
-                      <CardThumb article={a} />
+                    {thumb && (
+                      <CardThumb
+                        src={thumb}
+                        onBroken={() =>
+                          setBrokenThumbs((known) => new Set(known).add(thumb))
+                        }
+                      />
                     )}
                     <div className="art-main">
                       <div className="art-head">
@@ -376,25 +387,16 @@ export default function ArticleList({
   );
 }
 
-/** Card-view thumbnail: the article image, or nothing. When a card has no
- *  usable image — none supplied and none extractable from the body, or the
- *  image fails to load — the card simply renders without a thumbnail rather
- *  than showing a generic placeholder. */
-function CardThumb({ article }: { article: ArticleSummary }) {
-  const [broken, setBroken] = useState(false);
-  // The virtualizer recycles this instance across rows — clear the error
-  // flag whenever the image URL changes.
-  useEffect(() => setBroken(false), [article.imageUrl]);
-
-  if (!article.imageUrl || broken) return null;
-
+/** Card-view thumbnail. The list leaves it out when the article has no image
+ *  or the image failed to load, rather than showing a generic placeholder. */
+function CardThumb({ src, onBroken }: { src: string; onBroken: () => void }) {
   return (
     <div className="art-thumb">
       <img
-        src={article.imageUrl}
+        src={src}
         alt=""
         loading="lazy"
-        onError={() => setBroken(true)}
+        onError={onBroken}
         style={{
           position: "absolute",
           inset: 0,
