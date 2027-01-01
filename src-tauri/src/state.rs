@@ -4,7 +4,6 @@
 use reqwest::Client;
 use rusqlite::Connection;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::RwLock;
 use tokio::sync::Mutex;
 
 pub struct AppState {
@@ -19,26 +18,13 @@ pub struct AppState {
     /// Round-robin cursor into `readers`, so concurrent reads spread across
     /// the pool instead of contending on one connection.
     next_reader: AtomicUsize,
-    /// Shared HTTP client (connection pooling) for all feed fetching. Held
-    /// behind an `RwLock` so the network settings (proxy, timeout) can rebuild
-    /// it without an app restart. The lock is only ever held to clone the
-    /// (cheap, `Arc`-backed) client out — never across an `.await`.
-    pub http: RwLock<Client>,
-    /// Held for the duration of a `refresh_all` run. The manual refresh
-    /// command and the periodic scheduler can otherwise fire concurrently —
-    /// `try_lock` lets a second run bow out instead of duplicating the work.
-    pub refresh_lock: Mutex<()>,
+    /// Shared HTTP client (connection pooling).
+    http: Client,
     /// Held for the duration of a sync run. Manual, refresh-triggered, and
     /// queued near-real-time syncs all share the same remote queue, so they
     /// must not drain it concurrently. This covers the full HTTP+DB sync flow;
     /// it is not the DB lock itself.
     pub sync_lock: Mutex<()>,
-    /// A `papr://subscribe` URL delivered before the webview registered its
-    /// `deep-link-subscribe` listener — typically a cold-start launch where the
-    /// link arrives during `setup()`. The frontend drains this once on mount
-    /// (`take_pending_deep_link`); a live link, arriving after the listener
-    /// exists, is emitted directly and never lands here.
-    pending_deep_link: std::sync::Mutex<Option<String>>,
     /// Held while the main window is being built.
     pub window_build_lock: Mutex<()>,
     /// "Settings…" was chosen in the tray while there was no window to receive
@@ -54,10 +40,8 @@ impl AppState {
             db: Mutex::new(db),
             readers: readers.into_iter().map(Mutex::new).collect(),
             next_reader: AtomicUsize::new(0),
-            http: RwLock::new(http),
-            refresh_lock: Mutex::new(()),
+            http,
             sync_lock: Mutex::new(()),
-            pending_deep_link: std::sync::Mutex::new(None),
             window_build_lock: Mutex::new(()),
             settings_requested: AtomicBool::new(false),
         }
@@ -71,25 +55,6 @@ impl AppState {
         self.settings_requested.swap(false, Ordering::AcqRel)
     }
 
-    /// Stash a deep-link URL that arrived before the webview could receive it,
-    /// so the frontend can pick it up once mounted. The most recent link wins —
-    /// the user only acts on one Add-feed dialog at a time.
-    pub fn set_pending_deep_link(&self, url: String) {
-        *self
-            .pending_deep_link
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(url);
-    }
-
-    /// Take the buffered deep-link URL, if any, clearing it so it is delivered
-    /// exactly once.
-    pub fn take_pending_deep_link(&self) -> Option<String> {
-        self.pending_deep_link
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-    }
-
     /// Acquire a read-only connection from the pool (round-robin). Use this for
     /// every UI query; reserve `db` for writes so reads never block on the
     /// background refresh.
@@ -98,21 +63,7 @@ impl AppState {
         self.readers[i].lock().await
     }
 
-    /// Clone the current HTTP client out for use.
-    ///
-    /// The lock is never held across an `.await`, but a panic elsewhere could
-    /// still poison it. The guarded `Client` is `Arc`-backed and immutable, so
-    /// poisoning carries no torn state — recover the guard rather than
-    /// propagating the panic and taking the whole backend down.
     pub fn http(&self) -> Client {
-        self.http
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    }
-
-    /// Swap in a freshly built HTTP client (e.g. after a proxy/timeout change).
-    pub fn set_http(&self, client: Client) {
-        *self.http.write().unwrap_or_else(|e| e.into_inner()) = client;
+        self.http.clone()
     }
 }

@@ -9,12 +9,9 @@ import { useArticleActions } from "./hooks/articleActions";
 import { readCurrentItems } from "./lib/currentList";
 import { openInternalBrowser } from "./lib/internalBrowser";
 import { useToasts, toast as toastApi, reportError } from "./toast";
-import type { ArticleSummary, Feed } from "./types";
 import ArticleList from "./components/ArticleList";
 import Reader from "./components/Reader";
-import CommandPalette, { type CommandAction } from "./components/CommandPalette";
 import SettingsDialog from "./components/SettingsDialog";
-import PlayerBar from "./components/PlayerBar";
 import Icon from "./components/Icon";
 
 export default function App() {
@@ -28,15 +25,11 @@ export default function App() {
   const readerLeading = useUi((s) => s.readerLeading);
   const readerWidth = useUi((s) => s.readerWidth);
   const reduceMotion = useUi((s) => s.prefs.reduceMotion);
-  const focusMode = useUi((s) => s.focusMode);
 
   const activeToast = useToasts((s) => s.current);
   const dismissToast = useToasts((s) => s.dismiss);
   const [refreshing, setRefreshing] = useState(false);
-  const [cpOpen, setCpOpen] = useState(false);
-  const [settings, setSettings] = useState<{ open: boolean; section?: string }>({
-    open: false,
-  });
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   // ── apply appearance to the document root ──
   useEffect(() => {
@@ -64,15 +57,6 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.reduceMotion = String(reduceMotion);
   }, [reduceMotion]);
-
-  // Always start in the FreshRSS unread queue: unread only, oldest first.
-  useEffect(() => {
-    const st = useUi.getState();
-    st.select({ kind: "unread" }, t("smart.unread"));
-    if (!st.unreadOnly) st.toggleUnreadOnly();
-    if (!st.sortOldest) st.toggleSort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   useEffect(() => {
     const root = document.documentElement.style;
@@ -103,8 +87,6 @@ export default function App() {
   useEffect(() => {
     const un = listen("feeds-updated", () => {
       qc.invalidateQueries({ queryKey: ["feeds"] });
-      qc.invalidateQueries({ queryKey: ["folders"] });
-      qc.invalidateQueries({ queryKey: ["counts"] });
       qc.invalidateQueries({ queryKey: ["articles"] });
     });
     return () => {
@@ -114,10 +96,10 @@ export default function App() {
 
   // ── "Settings…" from the menu-bar tray ──
   useEffect(() => {
-    const un = listen("tray-open-settings", () => setSettings({ open: true }));
+    const un = listen("tray-open-settings", () => setSettingsOpen(true));
     api
       .takeSettingsRequest()
-      .then((requested) => requested && setSettings({ open: true }))
+      .then((requested) => requested && setSettingsOpen(true))
       .catch(() => {});
     return () => {
       un.then((f) => f());
@@ -138,7 +120,7 @@ export default function App() {
     api
       .freshrssSync()
       .then((result) => {
-        actions.refreshAfterFetch();
+        actions.refreshAll();
         showToast(
           result.newArticles > 0
             ? t("app.foundNew", { count: result.newArticles })
@@ -154,42 +136,13 @@ export default function App() {
 
   const markAllRead = useCallback(async () => {
     try {
-      const n = await api.markAllRead(useUi.getState().query);
-      actions.refreshAfterBulk();
+      const n = await api.markAllRead();
+      actions.refreshAll();
       showToast(n > 0 ? t("app.markedRead", { count: n }) : t("app.nothingToMark"));
     } catch (e) {
       reportError(e);
     }
   }, [actions, showToast, t]);
-
-  const openSettings = (section?: string) => setSettings({ open: true, section });
-
-  // ── command-palette actions ──
-  const handleCommand = (action: CommandAction) => {
-    switch (action) {
-      case "mark-all-read": markAllRead(); break;
-      case "toggle-theme":
-        useUi.getState().setTheme(theme === "light" ? "dark" : "light");
-        break;
-      case "toggle-focus":
-        useUi.getState().setFocusMode(!useUi.getState().focusMode);
-        break;
-      case "toggle-ai":
-        if (useUi.getState().selectedArticleId != null)
-          useUi.getState().setAiOpen(!useUi.getState().aiOpen);
-        break;
-      case "refresh": doRefresh(); break;
-      case "open-settings": openSettings(); break;
-    }
-  };
-
-  const navigateFeed = (feed: Feed) => {
-    useUi.getState().select({ kind: "feed", value: feed.id }, feed.title);
-  };
-  const navigateArticle = (a: ArticleSummary) => {
-    useUi.getState().select({ kind: "feed", value: a.feedId }, a.feedTitle);
-    useUi.getState().openArticle(a.id);
-  };
 
   // ── global keyboard shortcuts (design app.jsx parity) ──
   useEffect(() => {
@@ -198,45 +151,11 @@ export default function App() {
       const inField = tag === "INPUT" || tag === "TEXTAREA";
       const mod = e.metaKey || e.ctrlKey;
 
-      // The modifier-key shortcuts (⌘K / ⌘, / ⌘R) are *application-global* —
-      // they must fire regardless of where focus sits. The INPUT/TEXTAREA
-      // guard below only suppresses the single-key list/reader shortcuts so a
-      // plain "j" typed into a search box doesn't navigate; it must not block
-      // a ⌘-combo. Crucially, the command palette and Settings each own a
-      // focused text field, so gating these on focus would make ⌘K / ⌘, fail
-      // to *close* their own dialog — the one path Escape isn't the only key
-      // for.
-
-      // ⌘K / ⌘, open their own modal. Firing them while another modal is
-      // already open would stack a second dialog on top — two focus traps
-      // then fight over the keyboard, and dismissing the inner one drops
-      // focus to nowhere. So suppress the *open* half when a blocking modal
-      // is up; the *close* (toggle-off) half stays live so ⌘K still shuts
-      // the command palette and ⌘, still shuts Settings.
-      if (mod && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        const cpOpen = !!document.querySelector(".cp-backdrop");
-        if (
-          !cpOpen &&
-          document.querySelector(
-            ".settings-backdrop, .modal-backdrop, .tag-picker, .hl-popover",
-          )
-        )
-          return;
-        setCpOpen((o) => !o);
-        return;
-      }
+      // ⌘, and ⌘R work wherever the focus is; only the single-key shortcuts
+      // below are held back while a text field has it.
       if (mod && e.key === ",") {
         e.preventDefault();
-        const settingsOpen = !!document.querySelector(".settings-backdrop");
-        if (
-          !settingsOpen &&
-          document.querySelector(
-            ".cp-backdrop, .modal-backdrop, .tag-picker, .hl-popover",
-          )
-        )
-          return;
-        setSettings((s) => ({ open: !s.open }));
+        setSettingsOpen((open) => !open);
         return;
       }
       if (mod && e.key.toLowerCase() === "r") {
@@ -252,19 +171,8 @@ export default function App() {
       // have had their chance.
       if (inField) return;
 
-      // Skip list/reader shortcuts while any overlay owns the keyboard.
-      // `.hl-popover` is the highlight edit dialog inside the reader and
-      // `.hl-toolbar` is the floating colour toolbar shown when text is
-      // selected: without them here, j/k would navigate away (destroying the
-      // overlay — and, for the toolbar, the live selection the user was about
-      // to highlight), s/u/b would act on the article, and Escape would close
-      // the AI drawer instead of just the overlay.
-      if (
-        document.querySelector(
-          ".cp-backdrop, .settings-backdrop, .modal-backdrop, .ctx-menu, .tag-picker, .hl-popover, .hl-toolbar",
-        )
-      )
-        return;
+      // Skip list/reader shortcuts while an overlay owns the keyboard.
+      if (document.querySelector(".settings-backdrop, .ctx-menu")) return;
 
       const st = useUi.getState();
 
@@ -289,13 +197,6 @@ export default function App() {
         case "u":
           if (sel) { e.preventDefault(); actions.setRead(sel.id, !sel.isRead); }
           break;
-        case "i":
-          if (st.selectedArticleId != null) {
-            e.preventDefault();
-            st.setAiOpen(!st.aiOpen);
-          }
-          break;
-        case "f": e.preventDefault(); st.setFocusMode(!st.focusMode); break;
         case "a":
           if (e.shiftKey) { e.preventDefault(); markAllRead(); }
           break;
@@ -305,49 +206,31 @@ export default function App() {
             st.setTheme(st.theme === "light" ? "dark" : "light");
           }
           break;
-        case "escape":
-          st.setFocusMode(false);
-          st.setAiOpen(false);
-          break;
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // `t` is listed so the shortcut toasts re-bind after a language change.
-    // `cpOpen` is intentionally absent — the handler only ever calls
-    // setCpOpen (a functional update), so it doesn't depend on the value;
-    // listing it would needlessly re-bind the listener on every ⌘K.
   }, [qc, actions, doRefresh, markAllRead, showToast, t]);
 
   return (
     <>
       <div className="app-shell">
-        <div className={`window ${focusMode ? "focus" : ""}`}>
+        <div className="window">
           <ArticleList
             onToast={showToast}
             onRefresh={doRefresh}
             refreshing={refreshing}
-            onOpenSettings={() => openSettings()}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
-          <Reader onToast={showToast} browserObscured={settings.open || cpOpen} />
+          <Reader onToast={showToast} browserObscured={settingsOpen} />
         </div>
-        <PlayerBar />
       </div>
 
-      <CommandPalette
-        open={cpOpen}
-        onClose={() => setCpOpen(false)}
-        onAction={handleCommand}
-        onNavigateFeed={navigateFeed}
-        onNavigateArticle={navigateArticle}
-      />
-
-      {settings.open && (
+      {settingsOpen && (
         <SettingsDialog
-          onClose={() => setSettings({ open: false })}
+          onClose={() => setSettingsOpen(false)}
           onToast={showToast}
-          initialSection={settings.section}
-          onAddFeed={() => setSettings({ open: false })}
         />
       )}
 
@@ -365,19 +248,7 @@ export default function App() {
               </span>
             )}
             <span className="toast-text">{activeToast.text}</span>
-            {activeToast.kbd && <kbd aria-hidden="true">{activeToast.kbd}</kbd>}
-            {activeToast.action && (
-              <button
-                className="toast-action"
-                onClick={() => {
-                  activeToast.action!.run();
-                  dismissToast(activeToast.id);
-                }}
-              >
-                {activeToast.action.label}
-              </button>
-            )}
-            {(activeToast.tone === "error" || activeToast.action) && (
+            {activeToast.tone === "error" && (
               <button
                 className="toast-dismiss"
                 aria-label={t("common.close")}

@@ -2,50 +2,22 @@
 //! database, wires shared state, installs the macOS tray, and starts the
 //! background refresh scheduler.
 
-mod ai;
 mod commands;
 mod db;
 mod error;
 mod ingestion;
 mod models;
 mod notify;
-mod opml;
 mod sanitize;
 mod state;
 mod sync;
-mod translate;
 mod tray;
 mod window;
 
-use ingestion::discovery::{self, DeepLink};
 use state::AppState;
 use std::fs;
-use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
-
-/// Handle every URL delivered through the `papr://` deep-link scheme. A
-/// `papr://subscribe?url=…` link focuses the main window and emits a
-/// `deep-link-subscribe` event the frontend listens for to open the
-/// Add-feed dialog prefilled with the feed URL. Unrecognised links are
-/// ignored. Pure parsing lives in [`discovery::parse_deep_link`].
-///
-/// A cold-start link is delivered to this handler from inside `setup()` —
-/// *before* the webview has loaded and registered its `deep-link-subscribe`
-/// listener — so a bare `emit` would be dropped on the floor and the Add-feed
-/// dialog would never open. The URL is therefore also buffered in `AppState`;
-/// the frontend drains that buffer once on mount, which catches the cold-start
-/// case. A live link, arriving after the listener exists, is delivered by the
-/// `emit`; its buffered copy is simply never drained (the mount has long
-/// passed) and is discarded with the process.
-fn handle_deep_links(app: &tauri::AppHandle, urls: &[String]) {
-    for raw in urls {
-        if let Some(DeepLink::Subscribe { url }) = discovery::parse_deep_link(raw) {
-            window::show(app);
-            app.state::<AppState>().set_pending_deep_link(url.clone());
-            let _ = app.emit("deep-link-subscribe", url);
-        }
-    }
-}
 
 /// Number of read-only connections in the UI query pool.
 const READ_POOL_SIZE: usize = 4;
@@ -57,11 +29,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             window::show(app)
         }))
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
-        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -96,27 +64,6 @@ pub fn run() {
             let theme = db::get_setting(&conn, "theme").ok().flatten();
 
             app.manage(AppState::new(conn, readers, http));
-
-            // ── papr:// deep links (feature F6) ───────────────────────
-            // Registered after `app.manage` so the handler can always reach
-            // `AppState` to buffer a cold-start link. Links opened while the
-            // app is already running arrive here directly; a cold-start link
-            // is delivered the same way once the event loop starts.
-            {
-                use tauri_plugin_deep_link::DeepLinkExt;
-                let handle = app.handle().clone();
-                app.deep_link().on_open_url(move |event| {
-                    let urls: Vec<String> =
-                        event.urls().iter().map(|u| u.to_string()).collect();
-                    handle_deep_links(&handle, &urls);
-                });
-                // On Linux/Windows dev builds, register the scheme at runtime
-                // so `papr://` resolves without a full bundle install.
-                #[cfg(any(windows, target_os = "linux"))]
-                {
-                    let _ = app.deep_link().register("papr");
-                }
-            }
 
             // ── Themed launch background ──────────────────────────────
             // `tauri.conf.json` hardcodes a light window background, so a
@@ -175,67 +122,19 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            commands::list_folders,
-            commands::create_folder,
-            commands::rename_folder,
-            commands::delete_folder,
             commands::list_feeds,
-            commands::add_feed,
-            commands::search_feed_directory,
-            commands::delete_feed,
-            commands::move_feed,
-            commands::rename_feed,
-            commands::refresh_feeds,
-            commands::list_articles,
+            commands::list_unread,
             commands::get_article,
             commands::mark_read,
-            commands::mark_starred,
-            commands::mark_read_later,
             commands::mark_all_read,
-            commands::smart_counts,
-            commands::import_opml,
-            commands::export_opml,
             commands::get_setting,
             commands::set_setting,
-            commands::ai_summarize,
-            commands::ai_ask,
-            commands::ai_digest,
-            commands::ai_translate,
-            commands::storage_stats,
-            commands::cleanup_articles,
-            commands::vacuum_db,
-            commands::reset_settings,
-            commands::clear_all_data,
-            commands::apply_network_settings,
             commands::freshrss_connect,
             commands::freshrss_disconnect,
             commands::freshrss_status,
             commands::freshrss_sync,
             commands::refresh_tray,
-            commands::take_pending_deep_link,
             commands::take_settings_request,
-            commands::list_tags,
-            commands::create_tag,
-            commands::rename_tag,
-            commands::set_tag_color,
-            commands::delete_tag,
-            commands::set_article_tag,
-            commands::reorder_tags,
-            commands::list_rules,
-            commands::create_rule,
-            commands::update_rule,
-            commands::delete_rule,
-            commands::preview_rule,
-            commands::apply_rule_to_existing,
-            commands::add_newsletter_source,
-            commands::list_newsletter_sources,
-            commands::remove_newsletter_source,
-            commands::create_highlight,
-            commands::list_highlights,
-            commands::list_all_highlights,
-            commands::update_highlight_note,
-            commands::set_highlight_color,
-            commands::delete_highlight,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Papr")

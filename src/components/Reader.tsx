@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { Webview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -6,16 +6,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import * as api from "../api";
 import { useUi } from "../store";
-import { usePlayer } from "../player";
 import { useArticleActions } from "../hooks/articleActions";
-import { renderMarkdown } from "../lib/markdown";
 import { fullDate } from "../lib/feedMeta";
 import { isMac } from "../lib/platform";
 import { openInternalBrowser } from "../lib/internalBrowser";
 import { reportError, toast } from "../toast";
 import type { ArticleDetail } from "../types";
 import Icon from "./Icon";
-import HighlightLayer from "./HighlightLayer";
 import ContextMenu, { type MenuEntry } from "./ContextMenu";
 
 interface Props {
@@ -110,8 +107,8 @@ function inPageFragment(raw: string, sourceUrl: string | null): string | null {
   return null;
 }
 
-/** Build a click handler for links inside injected HTML (article body, AI
- *  summary). In-page anchor links (footnotes, tables of contents) scroll to
+/** Build a click handler for links inside injected HTML (the article
+ *  body). In-page anchor links (footnotes, tables of contents) scroll to
  *  their target within the reader; everything else opens in the built-in
  *  browser — a bare <a> click would otherwise navigate the Tauri webview away
  *  from the app entirely (or, for a fragment link, to a bogus `app://…#frag`). */
@@ -151,7 +148,7 @@ function makeLinkClickHandler(
     const hash = inPageFragment(raw, sourceUrl);
     if (hash != null) {
       if (hash === "") return; // bare `#` — no element to reach
-      const root = link.closest(".article-body, .ai-prose");
+      const root = link.closest(".article-body");
       // getElementById can't be scoped to the body, so match by id or the
       // legacy `<a name>` form within the rendered content.
       const target = root?.querySelector(
@@ -169,10 +166,6 @@ export default function Reader({ onToast, browserObscured = false }: Props) {
   const { t } = useTranslation();
   const actions = useArticleActions(toast.error);
   const id = useUi((s) => s.selectedArticleId);
-  const focusMode = useUi((s) => s.focusMode);
-  const setFocusMode = useUi((s) => s.setFocusMode);
-  const aiOpen = useUi((s) => s.aiOpen);
-  const setAiOpen = useUi((s) => s.setAiOpen);
   const showReadingTime = useUi((s) => s.prefs.showReadingTime);
 
   const [scrolled, setScrolled] = useState(false);
@@ -185,8 +178,6 @@ export default function Reader({ onToast, browserObscured = false }: Props) {
   const browserHostRef = useRef<HTMLDivElement>(null);
   const browserViewRef = useRef<Webview | null>(null);
   const browserObscuredRef = useRef(browserObscured);
-  const playTrack = usePlayer((s) => s.play);
-  const playingSrc = usePlayer((s) => (s.playing ? s.track?.src : null));
 
   const article = useQuery({
     queryKey: ["article", id],
@@ -201,24 +192,22 @@ export default function Reader({ onToast, browserObscured = false }: Props) {
 
   // Reset reader view on article change.
   useEffect(() => {
-    setAiOpen(false);
     setBrowserUrl(null);
     setScrolled(false);
     setHeroBroken(false);
     setProgress(0);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [id, setAiOpen]);
+  }, [id]);
 
   const openBrowserPane = useCallback((url: string) => {
     if (!canEmbedUrl(url)) {
       openInternalBrowser(url).catch(reportError);
       return;
     }
-    setAiOpen(false);
     setScrolled(false);
     setProgress(0);
     setBrowserUrl(url);
-  }, [setAiOpen]);
+  }, []);
 
   const closeBrowserPane = useCallback(() => {
     setBrowserUrl(null);
@@ -439,18 +428,6 @@ export default function Reader({ onToast, browserObscured = false }: Props) {
           <Icon name={a.isRead ? "circle" : "check"} size={16} />
         </button>
         <button
-          className={`tb-btn ${aiOpen ? "on" : ""}`}
-          onClick={() => {
-            if (browserUrl) closeBrowserPane();
-            setAiOpen(!aiOpen);
-          }}
-          title={t("reader.tbAiSummary")}
-          aria-label={t("reader.tbAiSummary")}
-          aria-pressed={aiOpen}
-        >
-          <Icon name={aiOpen ? "sparkle-fill" : "sparkle"} size={16} />
-        </button>
-        <button
           className="tb-btn"
           title={t("reader.tbOpenInBrowser")}
           aria-label={t("reader.tbOpenInBrowser")}
@@ -459,14 +436,6 @@ export default function Reader({ onToast, browserObscured = false }: Props) {
         >
           <Icon name="open" size={16} />
         </button>
-        <HighlightLayer
-          // Keyed by article id so the export menu / popovers reset cleanly
-          // when the reader switches articles.
-          key={a.id}
-          articleId={a.id}
-          bodyRef={bodyRef}
-          bodyVersion={body}
-        />
         <div className="tb-btn spacer" />
       </div>
 
@@ -549,34 +518,6 @@ export default function Reader({ onToast, browserObscured = false }: Props) {
           )}
 
           {a.enclosures
-            .filter((e) => e.mimeType?.startsWith("audio"))
-            .map((e, i) => {
-              const isPlaying = playingSrc === e.url;
-              return (
-                <button
-                  className={`episode ${isPlaying ? "playing" : ""}`}
-                  key={`a${i}`}
-                  onClick={() =>
-                    playTrack({
-                      articleId: a.id,
-                      title: a.title,
-                      feedTitle: a.feedTitle,
-                      src: e.url,
-                    })
-                  }
-                >
-                  <span className="episode-play">
-                    <Icon name={isPlaying ? "pause" : "play"} size={15} />
-                  </span>
-                  <span className="episode-text">
-                    {isPlaying
-                      ? t("reader.episodePlaying")
-                      : t("reader.episodePlay")}
-                  </span>
-                </button>
-              );
-            })}
-          {a.enclosures
             .filter((e) => e.mimeType?.startsWith("video"))
             .map((e, i) => (
               <div className="enclosure" key={`v${i}`}>
@@ -596,26 +537,11 @@ export default function Reader({ onToast, browserObscured = false }: Props) {
         </div>
       )}
 
-      <AIDrawer
-        // Keyed by article id so switching articles remounts the drawer:
-        // its `text` state then re-initialises from the new article's
-        // summary, rather than carrying the previous one's across.
-        key={a.id}
-        open={aiOpen}
-        article={a}
-        onClose={() => setAiOpen(false)}
-      />
-
       {ctxMenu && (
         <ContextMenu
           x={ctxMenu.x}
           y={ctxMenu.y}
           items={[
-            {
-              icon: aiOpen ? "sparkle-fill" : "sparkle",
-              label: t("reader.tbAiSummary"),
-              onClick: () => setAiOpen(!aiOpen),
-            },
             ...(a.url
               ? [
                   {
@@ -629,186 +555,10 @@ export default function Reader({ onToast, browserObscured = false }: Props) {
             ...(a.url
               ? [{ icon: "copy", label: t("reader.tbCopyLink"), onClick: copyLink }]
               : []),
-            { separator: true },
-            {
-              icon: focusMode ? "eye-off" : "focus",
-              label: t("reader.tbFocusMode"),
-              onClick: () => setFocusMode(!focusMode),
-            },
           ] as MenuEntry[]}
           onClose={() => setCtxMenu(null)}
         />
       )}
-    </div>
-  );
-}
-
-function AIDrawer({
-  open,
-  article,
-  onClose,
-}: {
-  open: boolean;
-  article: ArticleDetail;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
-  // Initialised from the article's stored summary (if any). The parent keys
-  // this component by article id, so a switch remounts it and re-runs this
-  // initialiser — no separate "reset on article change" effect is needed.
-  const [text, setText] = useState<string | null>(article.aiSummary);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
-  // Identifies the latest summarize run. Closing the drawer mid-stream cancels
-  // an effect run but the component stays mounted (it is only moved off-screen),
-  // so the underlying request keeps streaming and its promise settles later.
-  // Only the run whose generation still matches may touch `busy` on settle —
-  // otherwise a stale run's `finally` would either wedge the drawer on the
-  // loading state or clobber a newer run's `busy` flag.
-  const runRef = useRef(0);
-
-  // Generate a summary the first time the drawer opens for an article, and
-  // again whenever the user hits Retry. `failed` is in the guard so a failed
-  // run isn't silently re-attempted just because the drawer was reopened.
-  useEffect(() => {
-    if (!open || busy || text || failed) return;
-    const run = ++runRef.current;
-    let cancelled = false;
-    // Whether the stream settled (resolved or rejected) on its own. If the
-    // cleanup runs while this is still false, the drawer was closed mid-stream
-    // — the accumulated `text` is then a truncated fragment.
-    let settled = false;
-    // An error raised inside the stream surfaces twice: once as an `error`
-    // channel event (carrying the precise provider message) and again as the
-    // command's rejected promise. Toast only the first so the user does not
-    // see the same failure reported twice; the `.catch` still toasts for
-    // failures that abort before streaming starts (no key, bad config) and so
-    // never emit an `error` event.
-    let sawErrorEvent = false;
-    setBusy(true);
-    setText("");
-    api
-      .aiSummarize(article.id, (ev) => {
-        if (cancelled) return;
-        if (ev.type === "delta") setText((s) => (s ?? "") + ev.data);
-        else if (ev.type === "error") {
-          sawErrorEvent = true;
-          setFailed(true);
-          toast.error(ev.data);
-        }
-      })
-      .then(() => {
-        if (!cancelled) qc.invalidateQueries({ queryKey: ["article", article.id] });
-      })
-      .catch((e) => {
-        if (!cancelled && !sawErrorEvent) {
-          setFailed(true);
-          reportError(e);
-        }
-      })
-      .finally(() => {
-        settled = true;
-        // Clear `busy` for the current run even if it was cancelled — the
-        // component is still mounted, and leaving `busy` true would wedge the
-        // drawer on the loading state. Skip if a newer run has superseded us.
-        if (runRef.current === run) setBusy(false);
-      });
-    return () => {
-      cancelled = true;
-      // Closed mid-stream: the backend discards an interrupted generation
-      // (it is never persisted), so drop the partial fragment held here too.
-      // Reopening then re-generates from scratch instead of showing — and
-      // permanently freezing on — a truncated half-summary.
-      if (!settled) setText(article.aiSummary);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, article.id, retry]);
-
-  const loading = busy && !text;
-  const onRetry = () => {
-    setText("");
-    setFailed(false);
-    setRetry((n) => n + 1);
-  };
-  // Parse + sanitize the summary only when the text changes, not on every
-  // AIDrawer re-render (e.g. each open/close toggle).
-  const html = useMemo(() => (text ? renderMarkdown(text) : ""), [text]);
-
-  return (
-    <div
-      className={`ai-drawer ${open ? "open" : ""}`}
-      // A labelled complementary landmark so screen-reader users can jump
-      // straight to the summary.
-      role="complementary"
-      aria-label={t("reader.aiSummaryTitle")}
-      // When closed the drawer is only moved off-screen — `inert` keeps its
-      // close button and content out of the tab order and the a11y tree.
-      inert={!open}
-    >
-      <div className="ai-head">
-        <span className="accent-ico">
-          <Icon name="sparkle-fill" size={15} />
-        </span>
-        <h3>{t("reader.aiSummaryTitle")}</h3>
-        <button
-          className={`tb-btn ${busy ? "spinning" : ""}`}
-          onClick={onRetry}
-          disabled={busy}
-          title={t("reader.aiRegenerate")}
-          aria-label={t("reader.aiRegenerate")}
-        >
-          <Icon name="refresh" size={14} />
-        </button>
-        <button
-          className="tb-btn close"
-          onClick={onClose}
-          title={t("common.close")}
-          aria-label={t("common.close")}
-        >
-          <Icon name="x" size={14} />
-        </button>
-      </div>
-      <div className="ai-body" aria-live="polite" aria-busy={busy}>
-        {loading && (
-          <div className="ai-loading">
-            <span className="ai-dot" />
-            <span className="ai-dot" />
-            <span className="ai-dot" />
-            <span style={{ marginLeft: 4 }}>{t("reader.aiReadingFullText")}</span>
-          </div>
-        )}
-        {failed && !busy && (
-          <div className="ai-error">
-            <Icon name="alert" size={18} />
-            <span>{t("reader.aiError")}</span>
-            <button className="empty-retry" onClick={onRetry}>
-              <Icon name="refresh" size={12} />
-              {t("common.retry")}
-            </button>
-          </div>
-        )}
-        {text && !failed && (
-          <>
-            <div
-              className="ai-prose"
-              onClick={makeLinkClickHandler(article.url)}
-              dangerouslySetInnerHTML={{ __html: html }}
-            />
-            <div
-              style={{
-                fontSize: 11,
-                color: "var(--muted-2)",
-                marginTop: 24,
-                lineHeight: 1.5,
-              }}
-            >
-              {t("reader.aiDisclaimer")}
-            </div>
-          </>
-        )}
-      </div>
     </div>
   );
 }

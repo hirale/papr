@@ -1,16 +1,13 @@
 // Global UI state. Server data (feeds, articles…) lives in React Query;
-// this store holds view selection plus the appearance preferences the
-// design's settings / tweaks controls drive.
+// this store holds the open article plus the appearance preferences the
+// settings drive.
 
 import { create } from "zustand";
-import i18n from "./i18n";
 import * as api from "./api";
-import type { ArticleQuery } from "./types";
 
 export type Theme = "light" | "dark";
 export type Density = "compact" | "cozy" | "spacious";
 export type ViewMode = "list" | "card";
-export type StartupView = "all" | "unread" | "starred" | "last";
 export type ReaderFont = "serif" | "sans" | "hyperlegible";
 
 /** Reader title/body typeface options. `stack` feeds the `--reader-font` CSS
@@ -39,14 +36,9 @@ function clamp(n: number, min: number, max: number): number {
 
 /** Behavioural preferences driven by the Settings panel. */
 export interface Prefs {
-  showSidebarCounts: boolean;
   showCardThumbs: boolean;
   reduceMotion: boolean;
   showReadingTime: boolean;
-  markReadOnOpen: boolean;
-  markReadOnScroll: boolean;
-  startupView: StartupView;
-  hideReadOnStartup: boolean;
 }
 
 const ls = {
@@ -81,16 +73,8 @@ const ls = {
 };
 
 interface UiState {
-  /** The active sidebar selection driving the article list. */
-  query: ArticleQuery;
-  /** Human-readable label of the current selection (list header). */
-  queryLabel: string;
   /** Currently open article, or null. */
   selectedArticleId: number | null;
-  /** Hide already-read articles in the list. */
-  unreadOnly: boolean;
-  /** Sort the list oldest-first instead of newest-first. */
-  sortOldest: boolean;
 
   // appearance preferences
   theme: Theme;
@@ -104,36 +88,20 @@ interface UiState {
   // behavioural preferences
   prefs: Prefs;
 
-  // transient view modes
-  focusMode: boolean;
-  aiOpen: boolean;
-
-  select: (query: ArticleQuery, label: string) => void;
   openArticle: (id: number | null) => void;
-  toggleUnreadOnly: () => void;
-  toggleSort: () => void;
 
   setTheme: (t: Theme) => void;
   setDensity: (d: Density) => void;
-  setViewMode: (v: ViewMode) => void;
   setReaderFont: (v: ReaderFont) => void;
   setReader: (p: Partial<Pick<UiState, "readerSize" | "readerLeading" | "readerWidth">>) => void;
 
   setPref: (patch: Partial<Prefs>) => void;
-
-  setFocusMode: (v: boolean) => void;
-  setAiOpen: (v: boolean) => void;
 }
 
 const PREF_KEYS: (keyof Prefs)[] = [
-  "showSidebarCounts",
   "showCardThumbs",
   "reduceMotion",
   "showReadingTime",
-  "markReadOnOpen",
-  "markReadOnScroll",
-  "startupView",
-  "hideReadOnStartup",
 ];
 
 /** Mirror the active theme into the backend settings table so the Rust side
@@ -156,27 +124,14 @@ function loadReaderFont(): ReaderFont {
 
 function loadPrefs(): Prefs {
   return {
-    showSidebarCounts: ls.bool("pref.showSidebarCounts", true),
     showCardThumbs: ls.bool("pref.showCardThumbs", true),
     reduceMotion: ls.bool("pref.reduceMotion", false),
     showReadingTime: ls.bool("pref.showReadingTime", true),
-    markReadOnOpen: false,
-    markReadOnScroll: false,
-    startupView: ls.oneOf<StartupView>(
-      "pref.startupView",
-      ["all", "unread", "starred", "last"],
-      "unread",
-    ),
-    hideReadOnStartup: ls.bool("pref.hideReadOnStartup", false),
   };
 }
 
 export const useUi = create<UiState>((set) => ({
-  query: { kind: "unread" },
-  queryLabel: i18n.t("smart.unread"),
   selectedArticleId: null,
-  unreadOnly: true,
-  sortOldest: true,
 
   theme: ls.oneOf<Theme>("theme", ["light", "dark"], "light"),
   density: ls.oneOf<Density>(
@@ -197,22 +152,10 @@ export const useUi = create<UiState>((set) => ({
 
   prefs: loadPrefs(),
 
-  focusMode: false,
-  aiOpen: false,
-
-  select: (query, label) => {
-    // Remember the selection so the "open on startup: last view" preference
-    // can restore it next launch.
-    ls.set("lastView", JSON.stringify({ query, label }));
-    set({ query, queryLabel: label, selectedArticleId: null });
-  },
   openArticle: (id) => set({ selectedArticleId: id }),
-  toggleUnreadOnly: () => set((s) => ({ unreadOnly: !s.unreadOnly })),
-  toggleSort: () => set((s) => ({ sortOldest: !s.sortOldest })),
 
   setTheme: (theme) => { ls.set("theme", theme); mirrorTheme(theme); set({ theme }); },
   setDensity: (density) => { ls.set("density", density); set({ density }); },
-  setViewMode: (viewMode) => { ls.set("viewMode", viewMode); set({ viewMode }); },
   setReaderFont: (readerFont) => { ls.set("readerFont", readerFont); set({ readerFont }); },
   setReader: (p) => {
     // Clamp on write too: any caller (or a stale slider range) is kept from
@@ -243,9 +186,6 @@ export const useUi = create<UiState>((set) => ({
     }
     set((s) => ({ prefs: { ...s.prefs, ...patch } }));
   },
-
-  setFocusMode: (focusMode) => set({ focusMode }),
-  setAiOpen: (aiOpen) => set({ aiOpen }),
 }));
 
 // Seed the backend's theme copy on startup so an existing install — whose

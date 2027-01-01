@@ -17,13 +17,8 @@
     "core:webview:allow-set-webview-focus",
     "core:webview:allow-set-webview-position",
     "core:webview:allow-set-webview-size",
-    "opener:default",
-    "opener:allow-open-url",
-    "notification:default",
-    "os:default",
     "autostart:allow-enable",
     "autostart:allow-disable",
-    "autostart:allow-is-enabled",
-    "deep-link:default"
+    "autostart:allow-is-enabled"
   ]
 }

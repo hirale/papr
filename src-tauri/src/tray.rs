@@ -5,7 +5,6 @@
 //! quick actions. It is rebuilt after every refresh and on language change.
 
 use crate::db;
-use crate::models::ArticleQuery;
 use crate::notify;
 use crate::state::AppState;
 use crate::window;
@@ -196,7 +195,7 @@ fn handle_event(app: &AppHandle, event: MenuEvent) {
                     let state = app.state::<AppState>();
                     let conn = state.db.lock().await;
                     let connected = db::is_freshrss_connected(&conn);
-                    let n = db::mark_all_read(&conn, &ArticleQuery::All, connected).unwrap_or(0);
+                    let n = db::mark_all_read(&conn, connected).unwrap_or(0);
                     (n, connected)
                 };
                 if connected && n > 0 {

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import * as api from "../api";
 import { useUi } from "../store";
 import { useArticleActions } from "../hooks/articleActions";
+import { LIST_KEY } from "../lib/currentList";
 import { relTime } from "../lib/feedMeta";
 import { isMac, modCombo } from "../lib/platform";
 import { openInternalBrowser } from "../lib/internalBrowser";
@@ -30,15 +31,11 @@ export default function ArticleList({
 }: Props) {
   const { t } = useTranslation();
   const actions = useArticleActions(toast.error);
-  const query = useUi((s) => s.query);
-  const queryLabel = useUi((s) => s.queryLabel);
   const viewMode = useUi((s) => s.viewMode);
   const density = useUi((s) => s.density);
   const showCardThumbs = useUi((s) => s.prefs.showCardThumbs);
   const selectedId = useUi((s) => s.selectedArticleId);
   const openArticle = useUi((s) => s.openArticle);
-  const unreadOnly = true;
-  const sortOldest = true;
 
   const feeds = useQuery({ queryKey: ["feeds"], queryFn: api.listFeeds });
   const feedById = useMemo(() => {
@@ -57,10 +54,9 @@ export default function ArticleList({
   const [brokenThumbs, setBrokenThumbs] = useState<ReadonlySet<string>>(new Set());
 
   const browse = useInfiniteQuery({
-    queryKey: ["articles", query, unreadOnly, sortOldest],
+    queryKey: LIST_KEY,
     initialPageParam: 0,
-    queryFn: ({ pageParam }) =>
-      api.listArticles(query, unreadOnly, null, sortOldest, PAGE, pageParam as number),
+    queryFn: ({ pageParam }) => api.listUnread(PAGE, pageParam),
     getNextPageParam: (last, all) =>
       last.length < PAGE ? undefined : all.length * PAGE,
   });
@@ -110,21 +106,10 @@ export default function ArticleList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId]);
 
-  // Jump back to the top of the list whenever the sidebar selection changes.
-  // The scroll container stays mounted across the query swap, so without this
-  // a new feed/folder/tag opens scrolled to wherever the *previous* list was
-  // left — burying its newest articles below the fold. `scrollToOffset(0)`
-  // also resets the virtualizer's internal offset, keeping its rendered window
-  // in sync with the DOM scroll position.
-  useEffect(() => {
-    virt.scrollToOffset(0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query]);
-
   const markAll = async () => {
     try {
-      const n = await api.markAllRead(query);
-      actions.refreshAfterBulk();
+      const n = await api.markAllRead();
+      actions.refreshAll();
       onToast(
         n > 0
           ? t("articleList.markedReadToast", { count: n })
@@ -197,12 +182,7 @@ export default function ArticleList({
       <div className="list-header" {...(isMac && { "data-tauri-drag-region": true })}>
         <div className="list-title-row">
           <h1 className="list-title" id="article-list-title">
-            {/* Smart views re-translate live; feed/folder/tag keep their own title. */}
-            {query.kind === "feed" ||
-            query.kind === "folder" ||
-            query.kind === "tag"
-              ? queryLabel
-              : t(`smart.${query.kind}`)}
+            {t("smart.unread")}
             <span className="count">{browse.isLoading ? t("common.loading") : showCount}</span>
           </h1>
           <div className="list-header-actions">

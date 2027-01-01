@@ -24,13 +24,12 @@ vi.mock("@tanstack/react-virtual", () => ({
     getTotalSize: () => 0,
     measureElement: () => {},
     scrollToIndex: () => {},
-    scrollToOffset: () => {},
   }),
 }));
 
 vi.mock("../api", () => ({
   listFeeds: async () => [],
-  listArticles: async () => articles,
+  listUnread: async () => articles,
   setSetting: async () => {},
   refreshTray: async () => {},
 }));

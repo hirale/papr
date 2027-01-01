@@ -1,8 +1,6 @@
-//! Ingestion: fetching feeds over HTTP, parsing them, and the refresh scheduler.
+//! The HTTP client, what a synced article needs on its way in, and the
+//! background sync loop.
 
-pub mod discovery;
 pub mod fetch;
-pub mod newsletter;
 pub mod parse;
 pub mod scheduler;
-pub mod sources;

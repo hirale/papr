@@ -18,12 +18,6 @@ pub enum AppError {
     #[error("network error: {0}")]
     Http(#[from] reqwest::Error),
 
-    #[error("feed parse error: {0}")]
-    FeedParse(#[from] feed_rs::parser::ParseFeedError),
-
-    #[error("OPML error: {0}")]
-    Opml(String),
-
     /// A known failure identified by a stable code the frontend localises.
     #[error("{0}")]
     Coded(&'static str),
@@ -49,8 +43,6 @@ impl AppError {
             AppError::Db(_) => "db",
             AppError::Migration(_) => "migration",
             AppError::Http(_) => "network",
-            AppError::FeedParse(_) => "feedParse",
-            AppError::Opml(_) => "opml",
             AppError::Coded(c) => c,
             AppError::Other(_) => "other",
         }
@@ -62,17 +54,9 @@ impl AppError {
             AppError::Db(e) => Some(e.to_string()),
             AppError::Migration(e) => Some(e.to_string()),
             AppError::Http(e) => Some(e.to_string()),
-            AppError::FeedParse(e) => Some(e.to_string()),
-            AppError::Opml(s) => Some(s.clone()),
             AppError::Other(s) => Some(s.clone()),
             AppError::Coded(_) => None,
         }
-    }
-}
-
-impl From<anyhow::Error> for AppError {
-    fn from(e: anyhow::Error) -> Self {
-        AppError::Other(e.to_string())
     }
 }
 

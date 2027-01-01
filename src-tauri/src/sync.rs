@@ -707,7 +707,7 @@ fn apply_remote_item(
             ..RemoteItemApply::default()
         });
     };
-    db::upsert_article(conn, feed_id, &article, false, &[])?;
+    db::upsert_article(conn, feed_id, &article)?;
     let aid = match article.url.as_deref() {
         Some(url) => db::article_id_by_url(conn, url)?,
         None => db::article_id_by_feed_guid(conn, feed_id, &article.guid)?,
@@ -1308,7 +1308,7 @@ mod tests {
             published_at: None,
             enclosures: Vec::new(),
         };
-        db::upsert_article(&conn, feed_id, &article, false, &[]).unwrap();
+        db::upsert_article(&conn, feed_id, &article).unwrap();
         let article_id = db::article_id_by_url(&conn, "https://example.com/old-unread")
             .unwrap()
             .unwrap();
@@ -1362,7 +1362,7 @@ mod tests {
             published_at: None,
             enclosures: Vec::new(),
         };
-        db::upsert_article(&conn, feed_id, &article, false, &[]).unwrap();
+        db::upsert_article(&conn, feed_id, &article).unwrap();
         let article_id = db::article_id_by_url(&conn, "https://example.com/old-unread")
             .unwrap()
             .unwrap();

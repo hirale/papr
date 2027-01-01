@@ -28,13 +28,6 @@
       "csp": null
     }
   },
-  "plugins": {
-    "deep-link": {
-      "desktop": {
-        "schemes": ["papr"]
-      }
-    }
-  },
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": false,

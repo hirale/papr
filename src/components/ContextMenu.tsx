@@ -9,16 +9,9 @@ export type MenuEntry =
       icon?: IconName;
       label: string;
       shortcut?: string;
-      danger?: boolean;
       onClick: () => void;
     }
-  | { separator: true }
-  | {
-      /** A row of colour swatches — for picking a tag colour. */
-      swatches: { value: string; color: string }[];
-      current: string;
-      onPick: (value: string) => void;
-    };
+  | { separator: true };
 
 interface Props {
   x: number;
@@ -60,31 +53,12 @@ export default function ContextMenu({ x, y, items, onClose }: Props) {
       {items.map((it, i) =>
         "separator" in it ? (
           <div key={i} className="ctx-sep" role="separator" />
-        ) : "swatches" in it ? (
-          <div key={i} className="ctx-swatches">
-            {it.swatches.map((sw) => (
-              <button
-                key={sw.value}
-                className={`ctx-swatch ${sw.value === it.current ? "on" : ""}`}
-                role="menuitem"
-                tabIndex={-1}
-                style={{ background: sw.color }}
-                aria-label={sw.value}
-                aria-pressed={sw.value === it.current}
-                onClick={() => {
-                  it.onPick(sw.value);
-                  onClose();
-                }}
-              />
-            ))}
-          </div>
         ) : (
           <div
             key={i}
             className="ctx-item"
             role="menuitem"
             tabIndex={-1}
-            style={it.danger ? { color: "oklch(0.55 0.17 28)" } : undefined}
             onClick={() => {
               it.onClick();
               onClose();
