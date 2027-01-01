@@ -18,7 +18,7 @@ pub async fn update_badge(app: &AppHandle) {
             db::count_unread(&conn).unwrap_or(0)
         }
     };
-    if let Some(win) = app.get_webview_window("main") {
+    if let Some(win) = app.get_window(crate::window::MAIN) {
         let _ = win.set_badge_count(if count > 0 { Some(count) } else { None });
     }
 }
@@ -43,7 +43,7 @@ pub async fn notify_new_articles(app: &AppHandle, count: usize) {
     // articles just appear in the list; an OS notification would only
     // interrupt content the user is actively looking at.
     let focused = app
-        .get_webview_window("main")
+        .get_window(crate::window::MAIN)
         .and_then(|w| w.is_focused().ok())
         .unwrap_or(false);
     if focused {

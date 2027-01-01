@@ -8,10 +8,11 @@ use crate::db;
 use crate::models::ArticleQuery;
 use crate::notify;
 use crate::state::AppState;
+use crate::window;
 use chrono::{NaiveDateTime, Utc};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
 const TRAY_ID: &str = "papr-tray";
@@ -166,16 +167,14 @@ fn build_menu(
     )
 }
 
-fn show_window(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
+/// Windows shows neither a tray title nor a badge, so the count goes here.
+fn tooltip(lang: &str, unread: i64) -> String {
+    format!("Papr · {}", labels(lang, unread, None).unread)
 }
 
 fn handle_event(app: &AppHandle, event: MenuEvent) {
     match event.id.as_ref() {
-        "tray_open" => show_window(app),
+        "tray_open" => window::show(app),
         "tray_refresh" => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -209,7 +208,10 @@ fn handle_event(app: &AppHandle, event: MenuEvent) {
             });
         }
         "tray_settings" => {
-            show_window(app);
+            if !window::exists(app) {
+                app.state::<AppState>().request_settings();
+            }
+            window::show(app);
             let _ = app.emit("tray-open-settings", ());
         }
         "tray_quit" => app.exit(0),
@@ -229,10 +231,20 @@ pub fn build(
     let tray = TrayIconBuilder::with_id(TRAY_ID)
         .icon(Image::from_bytes(ICON)?)
         .icon_as_template(true)
-        .tooltip("Papr")
+        .tooltip(tooltip(lang, unread))
         .menu(&menu)
-        .show_menu_on_left_click(true)
+        .show_menu_on_left_click(false)
         .on_menu_event(handle_event)
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                window::show(tray.app_handle());
+            }
+        })
         .build(app)?;
     if unread > 0 {
         let _ = tray.set_title(Some(unread.to_string()));
@@ -261,6 +273,7 @@ pub async fn refresh(app: &AppHandle) {
     if let Ok(menu) = build_menu(app, &lang, unread, last.as_deref()) {
         let _ = tray.set_menu(Some(menu));
     }
+    let _ = tray.set_tooltip(Some(tooltip(&lang, unread)));
     let _ = tray.set_title(if unread > 0 {
         Some(unread.to_string())
     } else {

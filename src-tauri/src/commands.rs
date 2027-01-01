@@ -892,6 +892,13 @@ pub async fn take_pending_deep_link(state: State<'_, AppState>) -> AppResult<Opt
     Ok(state.take_pending_deep_link())
 }
 
+/// Whether the tray asked for Settings while the window did not exist. Clears
+/// the request.
+#[tauri::command]
+pub async fn take_settings_request(state: State<'_, AppState>) -> AppResult<bool> {
+    Ok(state.take_settings_request())
+}
+
 // ─────────────────────────── tags ───────────────────────────
 
 #[tauri::command]

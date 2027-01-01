@@ -115,6 +115,10 @@ export default function App() {
   // ── "Settings…" from the menu-bar tray ──
   useEffect(() => {
     const un = listen("tray-open-settings", () => setSettings({ open: true }));
+    api
+      .takeSettingsRequest()
+      .then((requested) => requested && setSettings({ open: true }))
+      .catch(() => {});
     return () => {
       un.then((f) => f());
     };

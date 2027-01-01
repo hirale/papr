@@ -19,6 +19,7 @@ tauri-plugin-notification = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-os = "2"
 tauri-plugin-window-state = "2"
+tauri-plugin-single-instance = "2"
 # Custom-scheme deep links (feature F6): the browser extension's
 # "Subscribe in Papr" button opens a `papr://subscribe?url=…` link.
 tauri-plugin-deep-link = "2"

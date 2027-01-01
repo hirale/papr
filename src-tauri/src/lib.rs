@@ -15,11 +15,13 @@ mod state;
 mod sync;
 mod translate;
 mod tray;
+mod window;
 
 use ingestion::discovery::{self, DeepLink};
 use state::AppState;
 use std::fs;
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 /// Handle every URL delivered through the `papr://` deep-link scheme. A
 /// `papr://subscribe?url=…` link focuses the main window and emits a
@@ -38,11 +40,7 @@ use tauri::{Emitter, Manager};
 fn handle_deep_links(app: &tauri::AppHandle, urls: &[String]) {
     for raw in urls {
         if let Some(DeepLink::Subscribe { url }) = discovery::parse_deep_link(raw) {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            window::show(app);
             app.state::<AppState>().set_pending_deep_link(url.clone());
             let _ = app.emit("deep-link-subscribe", url);
         }
@@ -55,6 +53,10 @@ const READ_POOL_SIZE: usize = 4;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
+        // Must be the first plugin: a second start ends here.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            window::show(app)
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_os::init())
@@ -124,10 +126,8 @@ pub fn run() {
             // runs before that first frame — so the launch is flash-free.
             // (The frontend re-asserts this on every theme change.)
             if theme.as_deref() == Some("dark") {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.set_background_color(Some(tauri::window::Color(
-                        0x12, 0x12, 0x12, 0xFF,
-                    )));
+                if let Some(win) = app.get_webview_window(window::MAIN) {
+                    let _ = win.set_background_color(Some(window::DARK_BACKGROUND));
                 }
             }
 
@@ -213,6 +213,7 @@ pub fn run() {
             commands::freshrss_sync,
             commands::refresh_tray,
             commands::take_pending_deep_link,
+            commands::take_settings_request,
             commands::list_tags,
             commands::create_tag,
             commands::rename_tag,
@@ -236,6 +237,23 @@ pub fn run() {
             commands::set_highlight_color,
             commands::delete_highlight,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Papr");
+        .build(tauri::generate_context!())
+        .expect("error while building Papr")
+        .run(|app, event| match event {
+            // The last window was closed: stay in the tray and keep syncing.
+            // "Quit" in the tray calls `exit(0)`, which carries a code.
+            RunEvent::ExitRequested {
+                code: None, api, ..
+            } => api.prevent_exit(),
+            // The plugin writes its file only on exit, which a Windows
+            // shutdown never reaches.
+            RunEvent::WindowEvent {
+                label,
+                event: WindowEvent::Destroyed,
+                ..
+            } if label == window::MAIN => {
+                let _ = app.save_window_state(StateFlags::all());
+            }
+            _ => {}
+        });
 }

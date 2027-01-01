@@ -181,6 +181,9 @@ export const freshrssSync = () => invoke<FreshRssSyncResult>("freshrss_sync");
 
 // ── tray ──
 export const refreshTray = () => invoke<void>("refresh_tray");
+/** Whether "Settings…" in the tray is what opened this window. */
+export const takeSettingsRequest = () =>
+  invoke<boolean>("take_settings_request");
 
 // ── deep links ──
 /** Drain a `papr://subscribe` URL delivered before the webview could receive

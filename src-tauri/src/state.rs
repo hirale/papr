@@ -3,7 +3,7 @@
 
 use reqwest::Client;
 use rusqlite::Connection;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::RwLock;
 use tokio::sync::Mutex;
 
@@ -39,6 +39,11 @@ pub struct AppState {
     /// (`take_pending_deep_link`); a live link, arriving after the listener
     /// exists, is emitted directly and never lands here.
     pending_deep_link: std::sync::Mutex<Option<String>>,
+    /// Held while the main window is being built.
+    pub window_build_lock: Mutex<()>,
+    /// "Settings…" was chosen in the tray while there was no window to receive
+    /// the event; the page asks for it once it has loaded.
+    settings_requested: AtomicBool,
 }
 
 impl AppState {
@@ -53,7 +58,17 @@ impl AppState {
             refresh_lock: Mutex::new(()),
             sync_lock: Mutex::new(()),
             pending_deep_link: std::sync::Mutex::new(None),
+            window_build_lock: Mutex::new(()),
+            settings_requested: AtomicBool::new(false),
         }
+    }
+
+    pub fn request_settings(&self) {
+        self.settings_requested.store(true, Ordering::Release);
+    }
+
+    pub fn take_settings_request(&self) -> bool {
+        self.settings_requested.swap(false, Ordering::AcqRel)
     }
 
     /// Stash a deep-link URL that arrived before the webview could receive it,
