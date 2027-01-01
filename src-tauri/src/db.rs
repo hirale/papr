@@ -1240,7 +1240,7 @@ pub fn mark_all_read(
     // Articles are queued regardless of whether they already carry a
     // `remote_id`: freshly fetched items have none until a pull matches them
     // by URL, and "mark all read" is most often run right after a refresh on
-    // exactly those items. `take_sync_queue` defers any entry whose article
+    // exactly those items. `pushable_sync_entries` defers any entry whose article
     // still lacks a remote id, so the change pushes on the sync after the id
     // is assigned — mirroring the single-article `enqueue_sync` path. The old
     // `remote_id IS NOT NULL` filter here silently dropped those changes.
@@ -2010,7 +2010,7 @@ pub fn pending_sync_article_ids(conn: &Connection) -> AppResult<Vec<i64>> {
     Ok(ids)
 }
 
-/// One pushable change drained from the sync queue.
+/// One queued change that can be pushed to the server.
 pub struct SyncEntry {
     pub article_id: i64,
     pub remote_id: String,
@@ -2018,17 +2018,16 @@ pub struct SyncEntry {
     pub value: bool,
 }
 
-/// Drain pushable queue entries. Only rows whose article already has a remote
-/// id are returned and removed; the rest wait for a pull to assign one. The
-/// caller MUST re-queue any entry whose push fails (see `requeue_sync`) so a
-/// network blip never silently drops a local change.
-pub fn take_sync_queue(conn: &Connection) -> AppResult<Vec<SyncEntry>> {
+/// Queue entries whose article already has a remote id; the rest wait for a
+/// pull to assign one. The rows stay queued until `complete_sync`, so quitting
+/// in the middle of a push repeats it on the next start instead of losing it.
+pub fn pushable_sync_entries(conn: &Connection) -> AppResult<Vec<SyncEntry>> {
     let mut stmt = conn.prepare(
         "SELECT q.article_id, a.remote_id, q.field, q.value
          FROM sync_queue q JOIN articles a ON a.id = q.article_id
          WHERE a.remote_id IS NOT NULL",
     )?;
-    let rows: Vec<SyncEntry> = stmt
+    let rows = stmt
         .query_map([], |r| {
             Ok(SyncEntry {
                 article_id: r.get(0)?,
@@ -2038,22 +2037,15 @@ pub fn take_sync_queue(conn: &Connection) -> AppResult<Vec<SyncEntry>> {
             })
         })?
         .collect::<Result<_, _>>()?;
-    drop(stmt);
-    conn.execute(
-        "DELETE FROM sync_queue WHERE article_id IN
-            (SELECT id FROM articles WHERE remote_id IS NOT NULL)",
-        [],
-    )?;
     Ok(rows)
 }
 
-/// Re-insert a queue entry whose push failed. Unlike `enqueue_sync` this does
-/// not clobber a newer edit the user made on the same article during the sync.
-pub fn requeue_sync(conn: &Connection, article_id: i64, field: &str, value: bool) -> AppResult<()> {
+/// Remove an entry the server has accepted. Matching on the pushed value keeps
+/// a newer, opposite edit made while the request was in flight.
+pub fn complete_sync(conn: &Connection, entry: &SyncEntry) -> AppResult<()> {
     conn.execute(
-        "INSERT INTO sync_queue(article_id, field, value) VALUES (?1, ?2, ?3)
-         ON CONFLICT(article_id, field) DO NOTHING",
-        params![article_id, field, value],
+        "DELETE FROM sync_queue WHERE article_id = ?1 AND field = ?2 AND value = ?3",
+        params![entry.article_id, entry.field, entry.value],
     )?;
     Ok(())
 }
@@ -3075,7 +3067,7 @@ mod tests {
         enqueue_sync(&conn, aid, "read", true).unwrap();
 
         assert!(
-            take_sync_queue(&conn).unwrap().is_empty(),
+            pushable_sync_entries(&conn).unwrap().is_empty(),
             "rows without a remote id are not pushable yet"
         );
         let queued: i64 = conn
@@ -3084,17 +3076,42 @@ mod tests {
         assert_eq!(queued, 1, "the unpushable row must remain queued");
 
         set_remote_id(&conn, aid, "remote-1").unwrap();
-        let entries = take_sync_queue(&conn).unwrap();
+        let entries = pushable_sync_entries(&conn).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].article_id, aid);
         assert_eq!(entries[0].remote_id, "remote-1");
         assert_eq!(entries[0].field, "read");
         assert!(entries[0].value);
+    }
 
-        let queued: i64 = conn
-            .query_row("SELECT count(*) FROM sync_queue", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(queued, 0, "pushable rows are drained after selection");
+    #[test]
+    fn queued_read_survives_an_interrupted_push() {
+        let (conn, aid) = test_db();
+        set_remote_id(&conn, aid, "remote-1").unwrap();
+        enqueue_sync(&conn, aid, "read", true).unwrap();
+
+        // Selected for a push, then the program quits before the server answers.
+        drop(pushable_sync_entries(&conn).unwrap());
+
+        let entries = pushable_sync_entries(&conn).unwrap();
+        assert_eq!(entries.len(), 1, "the change must still be queued");
+        complete_sync(&conn, &entries[0]).unwrap();
+        assert!(pushable_sync_entries(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn completing_a_push_keeps_a_newer_opposite_edit() {
+        let (conn, aid) = test_db();
+        set_remote_id(&conn, aid, "remote-1").unwrap();
+        enqueue_sync(&conn, aid, "read", true).unwrap();
+        let in_flight = pushable_sync_entries(&conn).unwrap();
+
+        enqueue_sync(&conn, aid, "read", false).unwrap();
+        complete_sync(&conn, &in_flight[0]).unwrap();
+
+        let entries = pushable_sync_entries(&conn).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(!entries[0].value, "the later mark-unread must still be pushed");
     }
 
     #[test]

@@ -453,13 +453,13 @@ async fn push_sync_queue(
     let mut queue = {
         let state = app.state::<AppState>();
         let conn = state.db.lock().await;
-        let q = db::take_sync_queue(&conn)?;
-        // Bump under the DB lock, atomically with the drain. If we bumped
+        let q = db::pushable_sync_entries(&conn)?;
+        // Bump under the DB lock, atomically with the selection. If we bumped
         // after releasing the lock, an edit could enqueue in the gap, then
         // its `trigger_soon` would read the pre-bump generation while this
-        // drain went on to bump — a sleeper that then wakes would compare
+        // push went on to bump — a sleeper that then wakes would compare
         // its (pre-bump) scheduled_at to the (post-bump) generation, mismatch,
-        // and skip its run even though its edit was never drained.
+        // and skip its run even though its edit was never pushed.
         SYNC_GENERATION.fetch_add(1, Ordering::AcqRel);
         q
     };
@@ -469,7 +469,7 @@ async fn push_sync_queue(
 
     queue.sort_by(|a, b| (a.field.as_str(), a.value).cmp(&(b.field.as_str(), b.value)));
 
-    let mut failed: Vec<&db::SyncEntry> = Vec::new();
+    let mut failed = 0usize;
     let mut cursor = 0usize;
     while cursor < queue.len() {
         let field = queue[cursor].field.as_str();
@@ -498,12 +498,18 @@ async fn push_sync_queue(
             match session.post(http, "edit-tag").form(&form).send().await {
                 Ok(resp) => {
                     let status = resp.status();
-                    if !status.is_success() {
+                    if status.is_success() {
+                        let state = app.state::<AppState>();
+                        let conn = state.db.lock().await;
+                        for entry in chunk {
+                            db::complete_sync(&conn, entry)?;
+                        }
+                    } else {
                         log::warn!(
                             "sync: edit-tag push failed ({field}={value}, {} ids): HTTP {status}",
                             chunk.len()
                         );
-                        failed.extend(chunk.iter());
+                        failed += chunk.len();
                     }
                 }
                 Err(e) => {
@@ -511,7 +517,7 @@ async fn push_sync_queue(
                         "sync: edit-tag push failed ({field}={value}, {} ids): {e}",
                         chunk.len()
                     );
-                    failed.extend(chunk.iter());
+                    failed += chunk.len();
                 }
             }
         }
@@ -519,20 +525,8 @@ async fn push_sync_queue(
         cursor = end;
     }
 
-    if !failed.is_empty() {
-        log::warn!("sync: {} change(s) failed to push, re-queued", failed.len());
-        let state = app.state::<AppState>();
-        let conn = state.db.lock().await;
-        for entry in failed {
-            if let Err(e) = db::requeue_sync(&conn, entry.article_id, &entry.field, entry.value) {
-                log::error!(
-                    "sync: requeue failed for article {} ({}={}): {e} — change lost",
-                    entry.article_id,
-                    entry.field,
-                    entry.value
-                );
-            }
-        }
+    if failed > 0 {
+        log::warn!("sync: {failed} change(s) failed to push, kept in the queue");
     }
     Ok(())
 }
@@ -803,9 +797,8 @@ async fn sync_now_inner(
         }
     };
 
-    // 1 ── push: flush queued local read/starred changes. `take_sync_queue`
-    // removes pushable rows up front, so any push that fails must be re-queued
-    // — otherwise a network blip silently drops the user's change forever.
+    // 1 ── push: flush queued local read/starred changes. A row leaves the
+    // queue only once the server has accepted it.
     push_sync_queue(app, &http, &session, creds.provider).await?;
 
     // 2 ── push FreshRSS subscription mutations before pulling subscriptions,
@@ -1332,7 +1325,7 @@ mod tests {
         assert!(!applied.state_changed);
         assert!(applied.pending_gained_remote_id);
         assert_eq!(db::count_unread(&conn).unwrap(), 0);
-        let entries = db::take_sync_queue(&conn).unwrap();
+        let entries = db::pushable_sync_entries(&conn).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].remote_id, item.id);
         assert_eq!(entries[0].field, "read");
@@ -1389,7 +1382,7 @@ mod tests {
         assert!(applied.pending_gained_remote_id);
         assert!(!applied.state_changed);
         assert_eq!(db::count_unread(&conn).unwrap(), 0);
-        let entries = db::take_sync_queue(&conn).unwrap();
+        let entries = db::pushable_sync_entries(&conn).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].remote_id, item.id);
         assert_eq!(entries[0].field, "read");
