@@ -34,23 +34,23 @@ If `pnpm build` creates a `pnpm-workspace.yaml` that only contains an
 `allowBuilds` placeholder, treat it as tool-generated noise and do not commit it
 unless the user intentionally wants to approve dependency build scripts.
 
-## Ready Docker Images
+## Docker Images
 
-Local images currently available for fast verification/packaging:
+- `papr-tauri-build:bookworm-xwin`:
+  Node 22, pnpm 9, Rust 1.95, cargo-xwin, clang/lld, and NSIS. Base image for
+  the warm image. Rebuild it with:
+
+  ```sh
+  docker build --target windows -t papr-tauri-build:bookworm-xwin \
+    -f docker/windows-xwin.Dockerfile docker
+  ```
 
 - `papr-tauri-build:bookworm-xwin-warm`:
-  Warm Windows build image for normal local packaging. It layers this repo's
-  current pnpm store, Cargo registry, xwin MSVC sysroot, and Tauri's NSIS helper
-  on top of `papr-tauri-build:bookworm-xwin`.
-- `papr-tauri-build:bookworm-xwin`:
-  Node 22, pnpm 9, Rust 1.95, cargo-xwin, clang/lld, and NSIS. Use this first
-  as the base image for rebuilding the warm image.
-- `papr-tauri-build:bookworm-node22-pnpm9`:
-  Node 22, pnpm 9, Rust 1.95. Good for Linux-side frontend/Rust checks.
-- `papr-tauri-build:bookworm-rustfmt`:
-  Rust 1.95 with rustfmt. Good for Rust formatting checks.
-- `papr-tauri-build:bookworm`:
-  Base Rust image; it may not have Node/pnpm ready for this repo.
+  The packaging image. It layers this repo's pnpm store, Cargo registry, xwin
+  MSVC sysroot, and Tauri's NSIS helper on top of the base image.
+- `papr-tauri-build:linux-test`:
+  The base image plus WebKitGTK and Xvfb, for `cargo test` and for running the
+  program on Linux. Build it with `--target linux-test`; it is not kept around.
 
 Important: run these images with `bash -c`, not `bash -lc`. A login shell can
 reset `PATH` and hide `/usr/local/cargo/bin`.
@@ -92,3 +92,10 @@ artifacts/windows/Papr_0.5.0_x64-setup.exe
 The normal build script runs Docker with `--network none`; if dependencies are
 missing, refresh the warm image instead of letting the package build download
 new files.
+
+## Branches and Releases
+
+- `master` holds this fork's own work. `main` mirrors upstream; do not merge it
+  into `master`.
+- A push to `master` runs `.github/workflows/build.yml`: tests on Linux, then a
+  Windows installer published as the latest GitHub release of the fork.

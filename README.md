@@ -12,27 +12,16 @@ A fast, native RSS reader for the desktop.
 
 ## Features
 
-- **Feeds & folders** — subscribe, organize, and import/export OPML.
-- **Smart views** — All, Unread, Starred, and Read Later, with live counts.
-- **Tags & rules** — color-coded tags and rules that tag new articles automatically.
-- **Full-text** — fetch and clean the complete article when a feed ships only a summary.
-- **AI** — summaries, ask-the-article Q&A, and digests. Bring your own API key.
-- **Audio** — a built-in player that follows you from article to article.
-- **FreshRSS sync** — keep read state in step with a FreshRSS server.
-- **Local-first** — everything in a local SQLite database. No account, no cloud.
+- **FreshRSS sync** — the unread queue and read state of a FreshRSS server.
+- **Open original** — the web page opens inside the reader.
+- **Tray** — closing the window frees its memory; Papr stays in the tray and keeps syncing.
+- **Local-first** — everything in a local SQLite database.
 - **Localized** — English, Japanese, and Simplified Chinese.
 
 ## Installation
 
-### macOS
+Every push to `master` builds a Windows installer:
+[Papr-setup.exe](https://github.com/hirale/papr/releases/latest/download/Papr-setup.exe).
+It is not code-signed, so SmartScreen may warn on the first start.
 
-Install with [Homebrew](https://brew.sh):
-
-```sh
-brew tap l0ng-ai/papr
-brew install --cask papr
-```
-
-### All platforms
-
-Download the installer for your platform from the [latest release](https://github.com/l0ng-ai/papr/releases/latest).
+A personal fork of [l0ng-ai/papr](https://github.com/l0ng-ai/papr).
