@@ -133,6 +133,13 @@
       "creditsFonts": "Inter Tight by Rasmus Andersson · Newsreader by Production Type",
       "creditsRender": "中文显示由 PingFang SC 渲染",
       "creditsThanks": "感谢所有维护开放标准的人 — RSS 让独立写作仍然可达。"
+    },
+    "retention": {
+      "title": "旧文章",
+      "label": "自动删除旧文章",
+      "desc": "每天清理一次，删除后不能恢复。未读、收藏和还没同步的文章不会删",
+      "days": "{{count}} 天前的",
+      "never": "从不"
     }
   },
   "error": {

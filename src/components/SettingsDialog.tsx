@@ -125,7 +125,12 @@ export default function SettingsDialog({ onClose, onToast }: Props) {
             {section === "general" && <GeneralSection />}
             {section === "appearance" && <AppearanceSection />}
             {section === "reading" && <ReadingSection />}
-            {section === "sync" && <SyncSection onToast={onToast} />}
+            {section === "sync" && (
+              <>
+                <SyncSection onToast={onToast} />
+                <RetentionGroup />
+              </>
+            )}
             {section === "about" && <AboutSection />}
           </div>
         </div>
@@ -568,6 +573,47 @@ function ReadingSection() {
         </Row>
       </div>
     </>
+  );
+}
+
+/* ── old articles ────────────────────────────────────────── */
+function RetentionGroup() {
+  const { t } = useTranslation();
+  const [retention, setRetention] = useState("forever");
+
+  useEffect(() => {
+    api
+      .getSetting("retention_days")
+      .then((v) => v && setRetention(v))
+      .catch(() => {});
+  }, []);
+
+  const change = (v: string) => {
+    const before = retention;
+    setRetention(v);
+    api.setSetting("retention_days", v).catch((e) => {
+      setRetention(before);
+      reportError(e);
+    });
+  };
+
+  return (
+    <div className="settings-group">
+      <h3 className="settings-group-title">{t("settings.retention.title")}</h3>
+      <Row label={t("settings.retention.label")} desc={t("settings.retention.desc")}>
+        <Select
+          value={retention}
+          options={[
+            ...["7", "30", "90", "180"].map((d) => ({
+              value: d,
+              label: t("settings.retention.days", { count: Number(d) }),
+            })),
+            { value: "forever", label: t("settings.retention.never") },
+          ]}
+          onChange={change}
+        />
+      </Row>
+    </div>
   );
 }
 

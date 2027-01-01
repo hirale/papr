@@ -133,6 +133,13 @@
       "creditsFonts": "Inter Tight by Rasmus Andersson · Newsreader by Production Type",
       "creditsRender": "CJK text rendered with PingFang SC",
       "creditsThanks": "Thanks to everyone who maintains open standards — RSS keeps independent writing reachable."
+    },
+    "retention": {
+      "title": "Old articles",
+      "label": "Delete old articles",
+      "desc": "Once a day, for good. Unread, starred and not yet synced articles stay",
+      "days": "Older than {{count}} days",
+      "never": "Never"
     }
   },
   "error": {

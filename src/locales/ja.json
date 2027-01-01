@@ -133,6 +133,13 @@
       "creditsFonts": "Inter Tight by Rasmus Andersson · Newsreader by Production Type",
       "creditsRender": "CJK テキストは PingFang SC で表示",
       "creditsThanks": "オープン標準を支えるすべての人に感謝します — RSS は独立した執筆を今も身近に保ちます。"
+    },
+    "retention": {
+      "title": "古い記事",
+      "label": "古い記事を自動削除",
+      "desc": "1日1回削除し、元に戻せません。未読・スター付き・未同期の記事は残ります",
+      "days": "{{count}} 日より前",
+      "never": "しない"
     }
   },
   "error": {

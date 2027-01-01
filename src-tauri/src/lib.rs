@@ -8,6 +8,7 @@ mod error;
 mod ingestion;
 mod models;
 mod notify;
+mod retention;
 mod sanitize;
 mod state;
 mod sync;

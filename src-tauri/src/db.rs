@@ -593,6 +593,69 @@ pub fn mark_all_read(conn: &Connection, enqueue_sync: bool) -> AppResult<usize> 
     Ok(n)
 }
 
+// ─────────────────────────── retention ───────────────────────────
+
+/// What may be deleted once it is older than `?1` (a `-N days` modifier).
+/// `published_at` is RFC 3339 and `fetched_at` uses SQLite's own format, so
+/// both go through `datetime()`: compared as text, `T` sorts after a space.
+///
+/// An article with a read state still to be pushed stays. One without a remote
+/// id does not count: FreshRSS does not know it, so its entry never leaves the
+/// queue.
+const EXPIRED: &str = "is_read = 1 AND is_starred = 0 AND read_later = 0
+     AND NOT EXISTS (SELECT 1 FROM highlights h WHERE h.article_id = articles.id)
+     AND (remote_id IS NULL
+          OR NOT EXISTS (SELECT 1 FROM sync_queue q WHERE q.article_id = articles.id))
+     AND datetime(COALESCE(datetime(published_at), fetched_at)) < datetime('now', ?1)";
+
+/// The age in days after which read articles are deleted. `None` keeps them
+/// forever, which is also the answer to a missing or meaningless setting: a
+/// window of 0 days would delete every read article.
+pub fn retention_days(conn: &Connection) -> Option<i64> {
+    get_setting(conn, "retention_days")
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok())
+        .filter(|days| *days > 0)
+}
+
+pub fn expired_articles(conn: &Connection, days: i64) -> AppResult<Vec<i64>> {
+    let mut stmt = conn.prepare(&format!("SELECT id FROM articles WHERE {EXPIRED}"))?;
+    let ids = stmt
+        .query_map([format!("-{days} days")], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(ids)
+}
+
+/// Delete those of `ids` that are still expired; returns how many.
+pub fn delete_expired(conn: &Connection, ids: &[i64], days: i64) -> AppResult<usize> {
+    let age = format!("-{days} days");
+    let tx = conn.unchecked_transaction()?;
+    let mut deleted = 0;
+    {
+        let mut stmt =
+            tx.prepare_cached(&format!("DELETE FROM articles WHERE id = ?2 AND {EXPIRED}"))?;
+        for id in ids {
+            deleted += stmt.execute(params![age, id])?;
+        }
+    }
+    tx.commit()?;
+    Ok(deleted)
+}
+
+/// Rewrite the file without its free pages once they make up a quarter of it.
+/// Must run outside a transaction.
+pub fn compact_if_wasteful(conn: &Connection) -> AppResult<bool> {
+    let pragma = |name| conn.pragma_query_value(None, name, |r| r.get::<_, i64>(0));
+    if pragma("freelist_count")? * 4 < pragma("page_count")? {
+        return Ok(false);
+    }
+    conn.execute_batch("VACUUM")?;
+    // VACUUM writes the whole new file through the WAL, which keeps its size.
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+    Ok(true)
+}
+
 /// Whether a FreshRSS server is currently linked (a non-empty URL is stored).
 pub fn is_freshrss_connected(conn: &Connection) -> bool {
     match get_setting(conn, "freshrss_url") {
@@ -1474,4 +1537,106 @@ mod tests {
         assert_eq!(folder_count(&conn), 0);
     }
 
+    // ── retention ────────────────────────────────────────────────────
+
+    /// A read article with the given `published_at`; `sql` sets what the case
+    /// is about, for instance `is_starred = 1`.
+    fn read_article(conn: &Connection, guid: &str, published: Option<String>, sql: &str) -> i64 {
+        let feed_id: i64 = conn
+            .query_row("SELECT id FROM feeds", [], |r| r.get(0))
+            .unwrap();
+        let article = NewArticle {
+            guid: guid.into(),
+            url: None,
+            title: "T".into(),
+            author: None,
+            summary: None,
+            content_html: None,
+            body_text: "body".into(),
+            image_url: None,
+            published_at: published,
+            enclosures: Vec::new(),
+        };
+        upsert_article(conn, feed_id, &article).unwrap();
+        conn.execute(
+            &format!("UPDATE articles SET is_read = 1, {sql} WHERE guid = ?1"),
+            [guid],
+        )
+        .unwrap();
+        conn.query_row("SELECT id FROM articles WHERE guid = ?1", [guid], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    }
+
+    fn days_ago(days: i64) -> Option<String> {
+        Some((chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339())
+    }
+
+    #[test]
+    fn retention_deletes_only_old_read_articles_nothing_depends_on() {
+        let (conn, _) = test_db();
+        let old = || days_ago(31);
+        let gone = [
+            read_article(&conn, "old", old(), "remote_id = 'r1'"),
+            read_article(&conn, "undated", None, "fetched_at = '2020-01-01 00:00:00'"),
+            read_article(&conn, "never-pushable", old(), "remote_id = NULL"),
+        ];
+        let pending = read_article(&conn, "pending", old(), "remote_id = 'r2'");
+        for id in [gone[2], pending] {
+            enqueue_sync(&conn, id, "read", true).unwrap();
+        }
+        let highlighted = read_article(&conn, "highlighted", old(), "is_read = 1");
+        conn.execute(
+            "INSERT INTO highlights(article_id, quote) VALUES (?1, 'q')",
+            [highlighted],
+        )
+        .unwrap();
+        read_article(&conn, "unread", old(), "is_read = 0");
+        read_article(&conn, "starred", old(), "is_starred = 1");
+        read_article(&conn, "later", old(), "read_later = 1");
+        read_article(&conn, "recent", days_ago(29), "is_read = 1");
+
+        let mut expired = expired_articles(&conn, 30).unwrap();
+        expired.sort();
+        assert_eq!(expired, gone);
+        assert_eq!(delete_expired(&conn, &expired, 30).unwrap(), 3);
+        assert!(expired_articles(&conn, 30).unwrap().is_empty());
+        let indexed: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM articles_fts WHERE rowid IN (?1, ?2, ?3)",
+                gone,
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(indexed, 0);
+    }
+
+    #[test]
+    fn retention_spares_an_article_marked_unread_in_the_meantime() {
+        let (conn, _) = test_db();
+        let id = read_article(&conn, "old", days_ago(31), "is_read = 1");
+        let expired = expired_articles(&conn, 30).unwrap();
+        set_read(&conn, id, false).unwrap();
+        assert_eq!(delete_expired(&conn, &expired, 30).unwrap(), 0);
+    }
+
+    #[test]
+    fn retention_compares_instants_on_the_day_of_the_cutoff() {
+        let (conn, _) = test_db();
+        let cutoff = chrono::Utc::now() - chrono::Duration::days(30);
+        let just_before = (cutoff - chrono::Duration::seconds(5)).to_rfc3339();
+        let id = read_article(&conn, "old", Some(just_before), "is_read = 1");
+        assert_eq!(expired_articles(&conn, 30).unwrap(), [id]);
+    }
+
+    #[test]
+    fn retention_keeps_everything_without_a_sensible_setting() {
+        let (conn, _) = test_db();
+        assert_eq!(retention_days(&conn), None);
+        for (value, days) in [("forever", None), ("0", None), ("-7", None), ("30", Some(30))] {
+            set_setting(&conn, "retention_days", value).unwrap();
+            assert_eq!(retention_days(&conn), days, "{value}");
+        }
+    }
 }

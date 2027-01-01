@@ -2,7 +2,7 @@
 
 use crate::db;
 use crate::state::AppState;
-use crate::{notify, sync, tray};
+use crate::{notify, retention::Retention, sync, tray};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -39,6 +39,7 @@ const SCHEDULER_SLICE: Duration = Duration::from_secs(60);
 pub fn spawn_scheduler(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(8)).await;
+        let mut retention = Retention::default();
         loop {
             match sync::run_if_connected(&app).await {
                 Ok(true) => {
@@ -54,6 +55,7 @@ pub fn spawn_scheduler(app: AppHandle) {
             // the previous (stale) interval's full sleep would have ended.
             let mut waited = Duration::ZERO;
             loop {
+                retention.tick(&app).await;
                 let target = Duration::from_secs(refresh_interval_minutes(&app).await * 60);
                 if waited >= target {
                     break;
